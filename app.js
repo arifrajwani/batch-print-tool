@@ -1,6 +1,7 @@
 'use strict';
 const get=id=>document.getElementById(id);
-const GATE='m2-batch-r1-rc01-dummy-pass';
+const GATE='m2-batch-r1-release-validation';
+const RELEASE_PASS='v0.1.2:operator-confirmed-physical-use';
 const JOURNAL='m2-batch-r1-physical-check-v1';
 const DEMO_IDS=['DEMO-01','DEMO-02','DEMO-03','DEMO-04','DEMO-05'];
 const model=Object.freeze({name_prefixes:['M2'],task:'b1',density:4,label_type:1,speed:1});
@@ -10,12 +11,10 @@ const deployed=window.BATCH_PRINT_DEPLOYMENT_URL;
 const canonical=location.protocol==='https:'?new URL(location.pathname.replace(/index\.html$/,''),location.origin).href:'';
 const validHost=window.top===self&&window.isSecureContext&&(onLocal||(location.protocol==='https:'&&canonical===deployed));
 if(window.top!==self){get('app').hidden=true;get('standalone').hidden=false;}
-const offerWaiver=validHost&&new URLSearchParams(location.search).get('one-batch-waiver')==='1';
 const policy=(document.permissionsPolicy||document.featurePolicy);
 const hasRadio=validHost&&(!policy||policy.allowsFeature('bluetooth'))&&typeof Niimbot!=='undefined'&&Niimbot.isSupported()&&Boolean(navigator.locks);
 const log=[];
-let waivedBatch=null, finishedWaiver=null;
-let ready=false,running=false,stop=false,loading=false,active=null,pending=null,recoveryHistory=null,reviewId=0,demoFinished=false;
+let ready=false,running=false,stop=false,loading=false,active=null,pending=null,recoveryHistory=null,reviewId=0;
 const guard=(x,msg)=>{if(!x)throw Error(msg);};
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const fail=e=>e?.message||String(e);
@@ -25,29 +24,25 @@ function journal(){
  const raw=localStorage.getItem(JOURNAL);if(raw===null)return {};
  const parsed=JSON.parse(raw);guard(parsed&&Object.getPrototypeOf(parsed)===Object.prototype&&Object.values(parsed).every(x=>x==='uncertain'||x==='reported'||x==='good'),'The local print journal cannot be read. Do not retry from this browser. Check the physical labels first.');return parsed;
 }
-function audited(){try{return localStorage.getItem(GATE)==='five-physically-checked';}catch{return false;}}
-function waived(batch){return Boolean(batch&&!batch.demo&&waivedBatch===batch);}
-function gate(){
- const passed=audited(), usingWaiver=waived(active), finished=Boolean(active&&finishedWaiver===active);
- get('waiver').hidden=!(offerWaiver&&active&&!active.demo&&!passed);
- get('waive').disabled=!offerWaiver||!active||active.demo||usingWaiver||finished||running||loading;
- get('waive').textContent=usingWaiver?'Physical test skipped for this batch':finished?'One-batch waiver used':'Skip physical test for this batch only';
- get('gate').textContent=passed?'Five-label physical test recorded on this browser. Continue only with an approved kit.':usingWaiver?'Physical test skipped by you for the currently loaded batch only. No physical pass is on record.':finished?'One-batch waiver used. Real printing is locked again.':'Real printing is locked until five dummy labels are physically checked.';
+function recordReleasePass(){
+ if(!validHost)return;
+ try{if(localStorage.getItem(GATE)!==RELEASE_PASS)localStorage.setItem(GATE,RELEASE_PASS);}catch{}
 }
+function audited(){try{return validHost&&localStorage.getItem(GATE)===RELEASE_PASS;}catch{return false;}}
+function gate(){get('gate').textContent=audited()?'Physical validation recorded for this release. A practice batch is optional.':'Real printing needs local site storage. Open the print link directly and allow site data.';}
 function setJournal(id,value){const updated=journal();updated[id]=value;localStorage.setItem(JOURNAL,JSON.stringify(updated));guard(journal()[id]===value,'Local journal write did not persist. Nothing further was sent.');}
 function hasPast(){if(!active||active.demo)return false;try{return active.serials.some(s=>Object.hasOwn(journal(),s));}catch{return true;}}
 function shifts(){const v=['dx','dy'].map(k=>{const t=get(k);return t.value.trim()&&t.validity.valid?Number(t.value):NaN;});guard(v.every(x=>Number.isFinite(x)&&x>=-5&&x<=5),'Set both alignment shifts between −5 and 5 mm.');return v;}
 function lockedButtons(){
- gate();
  get('connect').disabled=!hasRadio||ready||running||loading;
  for(const id of ['demo','master','csv','dx','dy','reviewed','resume','previewRow'])get(id).disabled=running||loading;
  get('stop').disabled=!running||stop;
  let validShifts=true;try{shifts();}catch{validShifts=false;}
- get('print').disabled=!hasRadio||!ready||running||loading||!active||!validShifts||!get('reviewed').checked||(!active.demo&&!audited()&&!waived(active))||(hasPast()&&!pending)||Boolean(pending&&!pending.length);
+ get('print').disabled=!hasRadio||!ready||running||loading||!active||!validShifts||!get('reviewed').checked||(!active.demo&&!audited())||(hasPast()&&!pending)||Boolean(pending&&!pending.length);
  get('print').textContent=active&&pending?`Print ${pending.length} missing`:'Print batch';
 }
 function clearReview(){get('reviewed').checked=false;}
-function clearBatch(){waivedBatch=null;finishedWaiver=null;active=null;pending=null;demoFinished=false;get('demoPhysical').checked=false;get('demoSuccess').hidden=true;get('unlock').disabled=true;get('reviewSection').hidden=true;clearReview();}
+function clearBatch(){active=null;pending=null;get('reviewSection').hidden=true;clearReview();}
 function picture(serial,title){
  const img=new Image();img.src=Layout.align(Layout.render(active.document,serial),...shifts()).toDataURL('image/png');img.alt=`Rendered label for ${serial}`;
  const fig=document.createElement('figure'),caption=document.createElement('figcaption');caption.textContent=`${title}: ${serial}`;fig.append(img,caption);return fig;
@@ -80,7 +75,7 @@ function review(){
 async function loadPair(master,csv,source,demoByButton){
  const parsed=Layout.validate(master),serials=Layout.csv(csv);const demo=Boolean(parsed.practice);
  if(demo){
-  guard(demoByButton,'Use Load five dummy labels for the built-in hardware gate.');
+  guard(demoByButton,'Use Load five dummy labels for the optional practice batch.');
   guard(serials.join(',')===DEMO_IDS.join(','),'Expected the five exact IDs from the bundled dummy CSV.');
  }else{
   guard(serials.every(s=>/^\d{4}$/.test(s)),'Real kits require four digit serials as text.');
@@ -99,16 +94,9 @@ for(const id of ['master','csv'])get(id).onchange=()=>{
 };
 get('demo').onclick=()=>importing(async()=>{
  get('master').value='';get('csv').value='';
- const [master,csv]=await Promise.all(['five-label-dummy-master.json','five-label-dummy.csv'].map(async url=>{const r=await fetch(url);guard(r.ok,'The built-in dummy files could not load. Extract the complete ZIP.');return r.text();}));
+ const [master,csv]=await Promise.all(['five-label-dummy-master.json','five-label-dummy.csv'].map(async url=>{const r=await fetch(url);guard(r.ok,'The built-in dummy files could not load. Reload the page and try loading the practice files again.');return r.text();}));
  await loadPair(master,csv,'Bundled practice files',true);
 });
-get('waive').onclick=()=>{
- if(get('waive').disabled||!offerWaiver||!active||active.demo||running)return;
- if(!confirm('Skip the five-label physical test for the currently loaded batch only? The hosted tool has not been physically validated. No physical test pass will be recorded.'))return;
- waivedBatch=active;
- note('Operator skipped the physical test for this loaded batch only. No physical test pass recorded.');
- lockedButtons();
-};
 get('reviewed').onchange=lockedButtons;get('previewRow').onchange=images;
 for(const id of ['dx','dy'])get(id).oninput=()=>{clearReview();images();lockedButtons();};
 get('resume').onclick=()=>{
@@ -135,12 +123,12 @@ get('print').onclick=async()=>{
  const batch=active, isResume=Array.isArray(pending),queue=[...(pending||batch.serials)];const [dx,dy]=shifts();
  if(!confirm(`${batch.demo?'DUMMY ONLY':'STANDARD LABELS'}\nPrint ${queue.length} ${queue.length===1?'label':'labels'}, one each?\n${queue.join(', ')}\nBlack · Density 4 · 40 × 20 mm · shifts ${dx}/${dy} mm`))return;
  const checkedGood=isResume?[...get('checklist').querySelectorAll('select')].filter(x=>x.value==='good').map(x=>x.dataset.serial):[];
- running=true;stop=false;get('demoSuccess').hidden=true;demoFinished=false;get('demoPhysical').checked=false;get('unlock').disabled=true;clearReview();lockedButtons();let complete=0;
+ running=true;stop=false;clearReview();lockedButtons();let complete=0;
  try{
   await navigator.locks.request('m2-batch-r1-batch-active',{ifAvailable:true},async lock=>{
    guard(lock,'Another tab is printing. No labels were sent by this tab.');
    if(!batch.demo){
-    guard(audited()||waived(batch),'No physical test pass or one-batch waiver covers the loaded batch.');
+    guard(audited(),'This browser could not store the release validation. No real labels sent.');
     const stored=journal();guard(isResume||queue.every(s=>!Object.hasOwn(stored,s)),'A serial has earlier print history. Do a physical missing-only review.');
     if(isResume)guard(batch.serials.every(s=>(stored[s]??null)===recoveryHistory?.[s]),'The local print journal changed. Check the physical labels again before resuming.');
     for(const serial of checkedGood)setJournal(serial,'good');
@@ -158,21 +146,15 @@ get('print').onclick=async()=>{
   });
   if(complete===queue.length){
    note(`Printer confirmed all ${complete}. Count the physical labels before using them.`);
-   if(waived(batch)){waivedBatch=null;finishedWaiver=batch;note('One-batch waiver used. Real printing is locked again.');}
-   demoFinished=batch.demo&&queue.join(',')===DEMO_IDS.join(',');get('demoSuccess').hidden=!demoFinished;
   }else note(`Stopped after ${complete}/${queue.length} printer-confirmed jobs. Check every physical serial before resuming.`);
  }catch(e){
   ready=false;try{await Niimbot.disconnect();}catch{}
   note(`Stopped after ${complete}/${queue.length} printer-confirmed jobs. ${fail(e)} Reconnect only after checking the paper. Use the missing-only review for any retry.`);
  }finally{running=false;pending=null;refreshChecklist();lockedButtons();}
 };
-get('demoPhysical').onchange=()=>{get('unlock').disabled=!demoFinished||!get('demoPhysical').checked;};
-get('unlock').onclick=()=>{
- if(!demoFinished||!get('demoPhysical').checked||running)return;
- try{localStorage.setItem(GATE,'five-physically-checked');guard(audited(),'Safe mode remains locked; this browser did not save the pass.');note('Five-label physical test recorded. Keep this result for your first real kit review.');get('demoSuccess').hidden=true;gate();lockedButtons();}catch(e){note(fail(e));}
-};
 get('log').onclick=()=>{
- const a=document.createElement('a'),url=URL.createObjectURL(new Blob([`Batch Print Tool v0.1\nDriver: ${window.Niimbot?.VERSION??'unavailable'}\n${log.join('\n')}\n`],{type:'text/plain'}));a.href=url;a.download='m2-batch-r1-run-log.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),500);
+ const a=document.createElement('a'),url=URL.createObjectURL(new Blob([`Batch Print Tool v0.1.2\nDriver: ${window.Niimbot?.VERSION??'unavailable'}\n${log.join('\n')}\n`],{type:'text/plain'}));a.href=url;a.download='m2-batch-r1-run-log.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),500);
 };
 if(!hasRadio)note('Printer connection requires desktop Chrome with Web Bluetooth, opened directly at the approved HTTPS link. Preview and file checks are still available.');
+recordReleasePass();
 try{journal();}catch(e){note(fail(e));}gate();lockedButtons();

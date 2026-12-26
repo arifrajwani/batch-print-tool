@@ -1,7 +1,7 @@
-Batch Print Tool v0.1 | Release candidate
+Batch Print Tool v0.1.2
 
 Open the assigned HTTPS link directly in desktop Chrome. Do not open it in an embedded viewer. Close other printer tabs and printer apps first.
 
-First use: fit at least five spare 40 x 20 mm labels. Click Load five dummy labels. Review DEMO-01 and DEMO-05 and select your known-good shifts. Check the review box, connect your M2-H in Chrome, and press Print batch. Confirm DUMMY ONLY and five IDs. The page waits five seconds between confirmed jobs. Count one clean physical copy of every label DEMO-01 through DEMO-05 and discard them. Record the physical test pass only if all five came out correctly. Save the run log. If it stops or prints an unexpected label, stop and check the physical labels before retrying.
+A practice batch is optional. For real printing, select the approved master and its matching CSV, check the first and last serials and the count, and set your known-good shifts. Check the review box, connect your M2-H, and press Print batch. Confirm the exact IDs and count. The page waits five seconds between confirmed jobs. Check the physical output before using labels. If it stops or prints an unexpected label, save the log, check the paper, and resume only the confirmed missing labels.
 
 The browser reads your approved 40 x 20 mm JSON and Serial,Copies CSV when you select them. It does not upload them. See SUPPORTED-INPUTS.txt for the exact profile and recovery workflow. No automatic retries.
